@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <style>
+    html, body, #player {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: #000;
+      overflow: hidden;
+    }
+  </style>
+</head>
+<body>
+  <div id="player"></div>
+  <!-- Fixed API URL below -->
+  <script src="https://youtube.com"></script>
+  <script>
+    var ytPlayer = null;
+    var apiReady = false;
+    var pendingConfig = null;
+    var startedFired = false;
+    var endedFired = false;
+    var metaSent = false;
+
+    function onYouTubeIframeAPIReady() {
+      apiReady = true;
+      if (pendingConfig) {
+        initOrLoad(pendingConfig);
+        pendingConfig = null;
+      }
+    }
+
+    function initOrLoad(cfg) {
+      if (!apiReady) {
+        pendingConfig = cfg;
+        return;
+      }
+
+      startedFired = false;
+      endedFired = false;
+      metaSent = false;
+      window.__strandedState = cfg;
+
+      if (ytPlayer && typeof ytPlayer.loadVideoById === 'function') {
+        ytPlayer.loadVideoById({
+          videoId: cfg.videoId,
+          startSeconds: cfg.startSeconds || 0
+        });
+        if (cfg.paused) ytPlayer.pauseVideo();
+        setPlayerVolume(cfg.paused ? 0 : cfg.vol);
+        return;
+      }
+
+      ytPlayer = new YT.Player('player', {
+        width: '100%',
+        height: '100%',
+        videoId: cfg.videoId,
+        playerVars: {
+          autoplay: cfg.paused ? 0 : 1,
+          controls: 0,
+          disablekb: 1,
+          fs: 0,
+          iv_load_policy: 3,
+          modestbranding: 1,
+          rel: 0,
+          start: cfg.startSeconds || 0,
+          cc_load_policy: cfg.sub ? 1 : 0,
+          cc_lang_pref: cfg.lang || 'en',
+          origin: window.location.origin
+        },
+        events: {
+          onReady: function(e) {
+            if (cfg.paused) e.target.pauseVideo();
+            else e.target.playVideo();
+            setPlayerVolume(cfg.paused ? 0 : cfg.vol);
+          },
+          onStateChange: function(e) {
+            if (e.data === YT.PlayerState.PLAYING) {
+              if (!startedFired) {
+                startedFired = true;
+                if (window.gmod && gmod.onVideoStarted) gmod.onVideoStarted();
+              }
+              if (!metaSent && ytPlayer.getVideoData) {
+                var data = ytPlayer.getVideoData() || {};
+                var dur = Math.floor(ytPlayer.getDuration() || 0);
+                if (data.title || dur > 0) {
+                  metaSent = true;
+                  if (window.gmod && gmod.onVideoMeta) gmod.onVideoMeta(dur, data.title || '');
+                }
+              }
+              var st = window.__strandedState || {};
+              setPlayerVolume(st.paused ? 0 : (st.vol || 50));
+            } else if (e.data === YT.PlayerState.ENDED) {
+              if (!endedFired) {
+                endedFired = true;
+                if (window.gmod && gmod.onVideoEnded) gmod.onVideoEnded();
+              }
+            }
+          }
+        }
+      });
+    }
+
+    function setPlayerVolume(vol) {
+      if (!ytPlayer || typeof ytPlayer.setVolume !== 'function') return;
+      var clamped = Math.max(0, Math.min(100, Math.round(vol)));
+      if (clamped <= 0) {
+        if (!ytPlayer.isMuted()) ytPlayer.mute();
+      } else {
+        if (ytPlayer.isMuted()) ytPlayer.unMute();
+        ytPlayer.setVolume(clamped);
+      }
+    }
+
+    function stopAndClear() {
+      startedFired = false;
+      endedFired = true;
+      if (ytPlayer && typeof ytPlayer.stopVideo === 'function') {
+        ytPlayer.mute();
+        ytPlayer.stopVideo();
+      }
+    }
+
+    function strandedSyncState(vol, syncTime, sub, lang, paused) {
+      var st = window.__strandedState || {};
+      var wasPaused = !!st.paused;
+      st.vol = vol;
+      st.paused = !!paused;
+      window.__strandedState = st;
+
+      if (!ytPlayer || typeof ytPlayer.getPlayerState !== 'function') return;
+
+      if (st.paused && !wasPaused) {
+        ytPlayer.pauseVideo();
+      } else if (!st.paused && wasPaused) {
+        ytPlayer.playVideo();
+      }
+
+      setPlayerVolume(st.paused ? 0 : vol);
+
+      if (!st.paused && syncTime >= 0 && ytPlayer.getCurrentTime) {
+        var drift = Math.abs(ytPlayer.getCurrentTime() - syncTime);
+        if (drift > 3.0) {
+          ytPlayer.seekTo(syncTime, true);
+        }
+      }
+    }
+  </script>
+</body>
+</html>
